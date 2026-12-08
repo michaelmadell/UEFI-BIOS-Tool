@@ -1,16 +1,128 @@
-# [Aptio V UEFI Editor](https://boringboredom.github.io/UEFI-Editor/)
+# Aptio V UEFI Editor
+
+A browser tool for editing AMI Aptio V BIOS images, as an alternative to AMIBCP that works with current BIOSes.
 
 ![](./images/showcase/1.png)
 ![](./images/showcase/2.png)
 
-# Usage guide
+This project extends [BoringBoredom/UEFI-Editor](https://github.com/BoringBoredom/UEFI-Editor), which provides the setup menu editor and the original manual workflow. The additions turn it into a path from a BIOS image to a flashable, optionally signed package without UEFITool or IFRExtractor. It was developed against an AAEON HPC-ARSC COM-HPC module, so other boards may need adjustments.
+
+## What it does
+
+- Opens a full SPI image (`.bin`), a BIOS region (`.rom`) or a capsule (`.cap`) and shows the setup menus in readable form.
+- Changes access levels, failsafe and optimal defaults, and suppression of setup items.
+- Writes changed defaults to the setup data and to every `StdDefaults` NVRAM copy.
+- Changes the BIOS version text on the main setup page and the SMBIOS BIOS version and date.
+- Edits the Secure Boot PK, KEK, db and dbx lists.
+- Builds a package with `.bin`, `.rom`, `.cap` and `History.txt`, signed or ready to be signed externally.
+- Lists the firmware modules in the image and exports them one by one.
+
+The original workflow with manually extracted files still works and is described [below](#manual-extraction-workflow).
+
+## Requirements
+
+- Node.js 22 or newer
+- pnpm
+- For some tests: `openssl` and `python3` on the path
+
+## Build and run
+
+```
+pnpm install
+pnpm dev
+```
+
+The dev server serves the app at `http://localhost:5173/UEFI-Editor/`. Other scripts:
+
+```
+pnpm build
+pnpm lint
+pnpm test
+```
+
+## Usage
+
+Upload the BIOS file on the start page. The Setup, AMITSE and setup data modules are found and the IFR is decoded in the browser. Nothing is uploaded to a server.
+
+Change settings as usual, then use the footer buttons:
+
+- **Build BIOS package** opens the package dialog.
+- **Firmware modules** opens the module browser.
+- **data.json** and **UEFI files** keep the behaviour of the original tool.
+
+### Package dialog
+
+- **Version**: the setup page version text and the SMBIOS BIOS version and date. These strings have a fixed amount of room, so shorter text is padded.
+- **Secure Boot keys**: PK, KEK, db and dbx are listed entry by entry. You can add DER or PEM certificates and `.esl` or `.auth` files, remove entries, or replace a list. A modified list needs a new PKCS#7 signature. Either upload an `.auth` file, or give the certificate and private key of the Platform Key to re-sign it in the browser.
+- **Output**: the file name, a remark for `History.txt`, and the capsule flags.
+
+The zip contains:
+
+- `.bin`, the full SPI image
+- `.rom`, the BIOS region
+- `.cap`, the capsule (a 0x1000 byte header followed by the ROM)
+- `History.txt`, in the AMI style: BIOS name, checksums, sign-on message, numbered changes and the remark
+
+The ROM layout table in the capsule header is updated for the new volume layout.
+
+### Capsule flags
+
+The three flags defined by the UEFI specification can be set on the `.cap` header: `PERSIST_ACROSS_RESET` (0x10000, on by default), `POPULATE_SYSTEM_TABLE` (0x20000) and `INITIATE_RESET` (0x40000). The last two need persist. The flags are written only to the `.cap`, not to the header stored in the BIOS image.
+
+The capsule uses AMI's capsule GUID and payload format, not an FMP capsule. Whether it can be applied from the running OS depends on the firmware. This image contains ESRT, FMP and capsule modules, but applying the `.cap` on hardware has not been tested.
+
+### Signing
+
+After building, the tool asks whether to sign.
+
+- **Yes**: download `<name>_serial.bin` and sign it as a file with RSA-2048, SHA-256 and PKCS#1 v1.5, for example `openssl dgst -sha256 -sign key.pem -out serial.sig <name>_serial.bin`. Give the tool the raw signature (or a PKCS#7 without signed attributes) and the signer certificate or public key. The key can be left out if it is already in the loaded BIOS. The signature goes into the first signature block of the capsule header. The second block is kept as it is.
+- **No**: the zip also contains `serial.bin`, `hash.bin`, `sign_bios.py`, `sign.ps1`, `sign.sh` and `SIGNING.txt`. The scripts sign the images in the folder later, with a key you hold.
+
+`serial.bin` is the data of every ROM layout area flagged 0x200 (the capsule header area is excluded), followed by the layout table. For the sample V06JDM11, the tool rebuilds the `serial.bin` that AAEON supplied byte for byte, and the signature in that image verifies against it.
+
+### Module browser
+
+The module browser lists every firmware file with its name, GUID, type, size and sections. It can filter by name, GUID or type. Each module can be exported as its main data (for example the `.efi` image) or as the complete `.ffs` file. The whole list can be exported as CSV. Replacing modules is not implemented yet.
+
+## Testing
+
+```
+pnpm test
+```
+
+The tests use the sample images in `Extractions/`, which are not part of the repository. Tests that need a missing image, `openssl` or `python3` are skipped. They cover the LZMA codec, the zip writer, IFR extraction, opening a BIOS, reproducing the customised defaults of V06JDM11, a full build, sign and reopen cycle, the serial.bin of V06JDM11, and the module list.
+
+ESLint ignores `src/lib` and `tests`.
+
+## Known limits
+
+- Developed and tested against one board. Other Aptio V images may need fixes.
+- The built images have not been flashed, and the `.cap` has not been applied on hardware.
+- The download buttons of the package dialog and the module browser have not been exercised in a browser.
+- Only RSA-2048 signatures are supported.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `src/components` | React UI: menu editor, upload, package dialog, module browser, footer |
+| `src/lib` | Firmware parsing and building: volumes, LZMA, IFR, NVRAM defaults, Secure Boot, signing, packaging, worker |
+| `tests` | Library tests |
+| `IFR-Formatter` | Script from the original project |
+| `images` | Screenshots for this README |
+
+## Credits and licence
+
+The setup menu editor and the manual workflow come from [BoringBoredom/UEFI-Editor](https://github.com/BoringBoredom/UEFI-Editor). I did not find a licence file in that repository when this README was written, so its reuse terms are the author's to state. Check with the author before publishing or redistributing this code, and keep this credit in place.
+
+# Manual extraction workflow
 
 ## Prerequisites
 
 - [UEFITool NE](https://github.com/LongSoft/UEFITool/releases) (press `Show all assets`)
 - [UEFITool 0.28.0](https://github.com/LongSoft/UEFITool/releases/tag/0.28.0) ([why?](https://github.com/LongSoft/UEFITool#known-issues))
 - [IFRExtractor-RS](https://github.com/LongSoft/IFRExtractor-RS/releases)
-- [UEFI Editor](https://boringboredom.github.io/UEFI-Editor/)
+- This editor, running locally (see [Build and run](#build-and-run))
 
 ## Extracting the necessary files
 
@@ -183,42 +295,3 @@ Workarounds for various issues (e.g. multiple `Setup` `VarStores`): [legacy comm
 ---
 
 If something unexpected happens, force shutdown and reset CMOS.
-
-## BIOS package workflow (full image upload)
-
-Instead of extracting modules with UEFITool and IFRExtractor, upload the whole
-BIOS (`.bin`, `.rom` or `.cap`) on the start page. The Setup, AMITSE and setup
-data modules are located and the IFR is decoded in the browser.
-
-Edit the settings as usual (Access Level, Failsafe, Optimal), then use
-**Build BIOS package** in the footer:
-
-- **Version**: BIOS version text on the main setup page, SMBIOS BIOS version and
-  date. These strings have a fixed amount of room, shorter text is padded.
-- **Secure Boot keys**: PK, KEK, db and dbx are listed entry by entry. Add DER/PEM
-  certificates, `.esl` or `.auth` files, remove entries or replace a list.
-  Modified lists need a new PKCS#7: either upload an `.auth` or give the
-  certificate and private key of the Platform Key to re-sign them in the browser.
-- **Defaults**: changed Optimal values are written to the setup data and to every
-  `StdDefaults` NVRAM copy.
-- After building you are asked whether to sign. Yes: download `<name>_serial.bin`,
-  sign it as a file (RSA-2048, SHA-256, PKCS#1 v1.5, e.g.
-  `openssl dgst -sha256 -sign key.pem`), then give the tool the raw signature
-  (or a PKCS#7 without signed attributes) plus the signer certificate or public
-  key. The key can be left out if it is already in the loaded BIOS. The
-  signature is embedded in the first block; the second block is kept. No: the
-  unsigned package contains `serial.bin`, `hash.bin`, `sign_bios.py`, `sign.ps1`
-  and `sign.sh` to sign the images later.
-
-The zip contains `.bin` (full SPI image), `.rom` (BIOS region), `.cap` (capsule,
-header plus ROM) and `History.txt`. The ROM layout table in the capsule header is
-updated for the new volume layout.
-
-What is signed: `serial.bin` is the data of every ROM layout area flagged 0x200
-(the capsule header area itself is excluded) followed by the layout table. This
-was checked against V06JDM11: the tool rebuilds the `serial.bin` AAEON supplied
-byte for byte and the signature in that image verifies against it. GUI and a real
-flash on hardware have not been tested.
-
-Tests: `pnpm test` (Node 22+; uses `Extractions/` samples, openssl and python3
-when available).
