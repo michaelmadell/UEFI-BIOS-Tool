@@ -1,5 +1,9 @@
 import { Button, FileButton, Group, TextInput } from "@mantine/core";
-import { IconDownload, IconUpload } from "@tabler/icons-react";
+import { IconDownload, IconListDetails, IconPackageExport, IconUpload } from "@tabler/icons-react";
+import { useDisclosure } from "@mantine/hooks";
+import type { BiosState } from "../BiosUpload/BiosUpload";
+import ModulesDialog from "../ModulesDialog/ModulesDialog";
+import PackageDialog from "../PackageDialog/PackageDialog";
 import { saveAs } from "file-saver";
 import React from "react";
 import type { Updater } from "use-immer";
@@ -18,6 +22,7 @@ interface FooterProps {
   data: Data;
   setData: Updater<Data>;
   currentFormIndex: number;
+  bios: BiosState | null;
 }
 
 export default function Footer({
@@ -25,7 +30,10 @@ export default function Footer({
   currentFormIndex,
   data,
   setData,
+  bios,
 }: FooterProps) {
+  const [packageOpened, packageHandlers] = useDisclosure(false);
+  const [modulesOpened, modulesHandlers] = useDisclosure(false);
   const resetRef = React.useRef<() => void>(null);
   const [input, setInput] = React.useState("05");
 
@@ -102,6 +110,38 @@ export default function Footer({
           >
             UEFI files
           </Button>
+
+          {bios && (
+            <>
+              <Button
+                size="xs"
+                leftSection={<IconPackageExport />}
+                onClick={packageHandlers.open}
+              >
+                Build BIOS package
+              </Button>
+              <Button
+                size="xs"
+                variant="default"
+                leftSection={<IconListDetails />}
+                onClick={modulesHandlers.open}
+              >
+                Firmware modules
+              </Button>
+              <ModulesDialog
+                opened={modulesOpened}
+                onClose={modulesHandlers.close}
+                bios={bios}
+              />
+              <PackageDialog
+                opened={packageOpened}
+                onClose={packageHandlers.close}
+                bios={bios}
+                data={data}
+                files={files}
+              />
+            </>
+          )}
         </Group>
 
         {currentFormIndex >= 0 && (

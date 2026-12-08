@@ -183,3 +183,42 @@ Workarounds for various issues (e.g. multiple `Setup` `VarStores`): [legacy comm
 ---
 
 If something unexpected happens, force shutdown and reset CMOS.
+
+## BIOS package workflow (full image upload)
+
+Instead of extracting modules with UEFITool and IFRExtractor, upload the whole
+BIOS (`.bin`, `.rom` or `.cap`) on the start page. The Setup, AMITSE and setup
+data modules are located and the IFR is decoded in the browser.
+
+Edit the settings as usual (Access Level, Failsafe, Optimal), then use
+**Build BIOS package** in the footer:
+
+- **Version**: BIOS version text on the main setup page, SMBIOS BIOS version and
+  date. These strings have a fixed amount of room, shorter text is padded.
+- **Secure Boot keys**: PK, KEK, db and dbx are listed entry by entry. Add DER/PEM
+  certificates, `.esl` or `.auth` files, remove entries or replace a list.
+  Modified lists need a new PKCS#7: either upload an `.auth` or give the
+  certificate and private key of the Platform Key to re-sign them in the browser.
+- **Defaults**: changed Optimal values are written to the setup data and to every
+  `StdDefaults` NVRAM copy.
+- After building you are asked whether to sign. Yes: download `<name>_serial.bin`,
+  sign it as a file (RSA-2048, SHA-256, PKCS#1 v1.5, e.g.
+  `openssl dgst -sha256 -sign key.pem`), then give the tool the raw signature
+  (or a PKCS#7 without signed attributes) plus the signer certificate or public
+  key. The key can be left out if it is already in the loaded BIOS. The
+  signature is embedded in the first block; the second block is kept. No: the
+  unsigned package contains `serial.bin`, `hash.bin`, `sign_bios.py`, `sign.ps1`
+  and `sign.sh` to sign the images later.
+
+The zip contains `.bin` (full SPI image), `.rom` (BIOS region), `.cap` (capsule,
+header plus ROM) and `History.txt`. The ROM layout table in the capsule header is
+updated for the new volume layout.
+
+What is signed: `serial.bin` is the data of every ROM layout area flagged 0x200
+(the capsule header area itself is excluded) followed by the layout table. This
+was checked against V06JDM11: the tool rebuilds the `serial.bin` AAEON supplied
+byte for byte and the signature in that image verifies against it. GUI and a real
+flash on hardware have not been tested.
+
+Tests: `pnpm test` (Node 22+; uses `Extractions/` samples, openssl and python3
+when available).

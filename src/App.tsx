@@ -12,6 +12,9 @@ import Navigation from "./components/Navigation/Navigation";
 import Header from "./components/Header/Header";
 import Footer from "./components/Footer/Footer";
 import { IconBrandGithub } from "@tabler/icons-react";
+import BiosUpload, {
+  type BiosState,
+} from "./components/BiosUpload/BiosUpload";
 
 export default function App() {
   const [files, setFiles] = useImmer<Files>({
@@ -24,6 +27,7 @@ export default function App() {
   const [data, setData] = useImmer<Data>({} as Data);
 
   const [currentFormIndex, setCurrentFormIndex] = React.useState(-1);
+  const [bios, setBios] = React.useState<BiosState | null>(null);
 
   return (
     <>
@@ -49,6 +53,7 @@ export default function App() {
               files={files as PopulatedFiles}
               data={data}
               setData={setData}
+              bios={bios}
             />
           </AppShell.Footer>
           <AppShell.Main>
@@ -62,6 +67,7 @@ export default function App() {
         </>
       ) : (
         <Stack className={s.padding} gap="xl">
+          <BiosUpload setFiles={setFiles} setBios={setBios} />
           <FileUploads files={files} setFiles={setFiles} setData={setData} />
           <Group justify="center">
             <Button

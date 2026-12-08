@@ -167,7 +167,59 @@ function getUint8Array(string: string) {
   return array;
 }
 
-export async function downloadModifiedFiles(data: Data, files: PopulatedFiles) {
+export interface ModChange {
+  /** which module the change is in */
+  module: "Setup" | "AMITSE" | "AMITSESetupData";
+  /** human readable description, e.g. the setting name */
+  name: string;
+  /** what was changed, e.g. "Optimal default" */
+  field: string;
+  oldValue: string;
+  newValue: string;
+  /** set for default value changes, used to keep the NVRAM defaults in sync */
+  defaultTarget?: {
+    varStoreName: string;
+    varOffset: number;
+  };
+  /** extra text such as the option label */
+  note?: string;
+  /** readable new value of a default, e.g. "Enabled" or "448" */
+  newLabel?: string;
+}
+
+export interface Modifications {
+  setupSct: string | null;
+  amitseSct: string | null;
+  setupdataBin: string | null;
+  changeLog: string;
+  changes: ModChange[];
+}
+
+function describeValue(child: FormChildren, hexValue: string) {
+  if (child.type === "OneOf") {
+    const value = parseInt(hexValue, 16);
+    const option = child.options.find((o) => parseInt(o.value, 16) === value);
+
+    return option ? option.option : undefined;
+  }
+
+  if (child.type === "CheckBox") {
+    return parseInt(hexValue, 16) ? "Enabled" : "Disabled";
+  }
+
+  if (child.type === "Numeric") {
+    return String(parseInt(hexValue, 16));
+  }
+
+  return undefined;
+}
+
+/** Compute the modified module hex strings (no I/O). */
+export function computeModifications(
+  data: Data,
+  files: PopulatedFiles,
+): Modifications {
+  const changes: ModChange[] = [];
   let wasSetupSctModified = false;
   let wasAmitseSctModified = false;
   let wasSetupdataBinModified = false;
@@ -189,8 +241,9 @@ export async function downloadModifiedFiles(data: Data, files: PopulatedFiles) {
           offsetToIndex(suppression.end) + 4,
         ) !== "2902"
       ) {
-        alert("Something went wrong. Please file a bug report on Github.");
-        return;
+        throw new Error(
+          "Something went wrong while removing a suppression. Please file a bug report on Github.",
+        );
       }
 
       modifiedSetupSct = replaceAt(
@@ -234,6 +287,13 @@ export async function downloadModifiedFiles(data: Data, files: PopulatedFiles) {
       }
 
       setupSctChangeLog += `Unsuppressed ${suppression.offset}\n`;
+      changes.push({
+        module: "Setup",
+        name: `Suppression at ${suppression.offset}`,
+        field: "Suppress-if",
+        oldValue: "suppressed",
+        newValue: "unsuppressed",
+      });
 
       wasSetupSctModified = true;
     }
@@ -254,6 +314,14 @@ export async function downloadModifiedFiles(data: Data, files: PopulatedFiles) {
       const oldFormId = decToHexString(
         parseInt(oldValue.slice(-2) + oldValue.slice(-4, -2), 16),
       );
+
+      changes.push({
+        module: "AMITSE",
+        name: `Main menu entry at ${entry.offset}`,
+        field: "Form",
+        oldValue: `FormId ${oldFormId}`,
+        newValue: `FormId ${entry.formId}`,
+      });
 
       amitseSctChangeLog += `${
         // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
@@ -297,6 +365,15 @@ export async function downloadModifiedFiles(data: Data, files: PopulatedFiles) {
           );
           setupdataBinChangeLog += `${child.name} | QuestionId ${child.questionId}: Access Level ${oldAccessLevel} -> ${newAccessLevel}\n`;
 
+          changes.push({
+            module: "AMITSESetupData",
+            name: child.name,
+            field: "Access level",
+            oldValue: oldAccessLevel,
+            newValue: newAccessLevel,
+            note: `QuestionId ${child.questionId}`,
+          });
+
           wasSetupdataBinModified = true;
         }
 
@@ -314,6 +391,15 @@ export async function downloadModifiedFiles(data: Data, files: PopulatedFiles) {
             newFailsafe,
           );
           setupdataBinChangeLog += `${child.name} | QuestionId ${child.questionId}: Failsafe ${oldFailsafe} -> ${newFailsafe}\n`;
+
+          changes.push({
+            module: "AMITSESetupData",
+            name: child.name,
+            field: "Failsafe default",
+            oldValue: oldFailsafe,
+            newValue: newFailsafe,
+            note: `QuestionId ${child.questionId}`,
+          });
 
           wasSetupdataBinModified = true;
         }
@@ -333,6 +419,28 @@ export async function downloadModifiedFiles(data: Data, files: PopulatedFiles) {
           );
           setupdataBinChangeLog += `${child.name} | QuestionId ${child.questionId}: Optimal ${oldOptimal} -> ${newOptimal}\n`;
 
+          changes.push({
+            module: "AMITSESetupData",
+            name: child.name,
+            field: "Default (optimal)",
+            oldValue: oldOptimal,
+            newValue: newOptimal,
+            newLabel: describeValue(child, newOptimal),
+            note: (() => {
+              const after = describeValue(child, newOptimal);
+              const before = describeValue(child, oldOptimal) ?? oldOptimal;
+
+              return `QuestionId ${child.questionId}` + (after ? ` | ${before} -> ${after}` : "");
+            })(),
+            defaultTarget:
+              child.varStoreName && "varOffset" in child
+                ? {
+                    varStoreName: child.varStoreName,
+                    varOffset: parseInt(child.varOffset, 16),
+                  }
+                : undefined,
+          });
+
           wasSetupdataBinModified = true;
         }
       }
@@ -341,44 +449,66 @@ export async function downloadModifiedFiles(data: Data, files: PopulatedFiles) {
 
   if (wasSetupSctModified) {
     changeLog += `========== ${files.setupSctContainer.file.name} ==========\n\n${setupSctChangeLog}\n\n\n`;
-
-    saveAs(
-      new Blob([new Uint8Array(getUint8Array(modifiedSetupSct))], {
-        type: "application/octet-stream",
-      }),
-      files.setupSctContainer.file.name,
-    );
   }
 
   if (wasAmitseSctModified) {
     changeLog += `========== ${files.amitseSctContainer.file.name} ==========\n\n${amitseSctChangeLog}\n\n\n`;
+  }
 
+  if (wasSetupdataBinModified) {
+    changeLog += `========== ${files.setupdataBinContainer.file.name} ==========\n\n${setupdataBinChangeLog}\n\n\n`;
+  }
+
+  return {
+    setupSct: wasSetupSctModified ? modifiedSetupSct : null,
+    amitseSct: wasAmitseSctModified ? modifiedAmitseSct : null,
+    setupdataBin: wasSetupdataBinModified ? modifiedSetupdataBin : null,
+    changeLog,
+    changes,
+  };
+}
+
+export function hexToBytes(string: string) {
+  return new Uint8Array(getUint8Array(string));
+}
+
+export async function downloadModifiedFiles(data: Data, files: PopulatedFiles) {
+  let mods: Modifications;
+
+  try {
+    mods = computeModifications(data, files);
+  } catch (error) {
+    alert(error instanceof Error ? error.message : String(error));
+    return;
+  }
+
+  if (mods.setupSct) {
     saveAs(
-      new Blob([new Uint8Array(getUint8Array(modifiedAmitseSct))], {
+      new Blob([hexToBytes(mods.setupSct)], { type: "application/octet-stream" }),
+      files.setupSctContainer.file.name,
+    );
+  }
+
+  if (mods.amitseSct) {
+    saveAs(
+      new Blob([hexToBytes(mods.amitseSct)], {
         type: "application/octet-stream",
       }),
       files.amitseSctContainer.file.name,
     );
   }
 
-  if (wasSetupdataBinModified) {
-    changeLog += `========== ${files.setupdataBinContainer.file.name} ==========\n\n${setupdataBinChangeLog}\n\n\n`;
-
+  if (mods.setupdataBin) {
     saveAs(
-      new Blob([new Uint8Array(getUint8Array(modifiedSetupdataBin))], {
+      new Blob([hexToBytes(mods.setupdataBin)], {
         type: "application/octet-stream",
       }),
       files.setupdataBinContainer.file.name,
     );
   }
 
-  if (wasSetupSctModified || wasAmitseSctModified || wasSetupdataBinModified) {
-    saveAs(
-      new Blob([changeLog], {
-        type: "text/plain",
-      }),
-      "changelog.txt",
-    );
+  if (mods.setupSct || mods.amitseSct || mods.setupdataBin) {
+    saveAs(new Blob([mods.changeLog], { type: "text/plain" }), "changelog.txt");
   } else {
     alert("No modifications have been done.");
   }
